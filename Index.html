@@ -365,7 +365,7 @@ function lifeCardsPicker(sel){
    ========================================================= */
 function render(){
   var who = document.getElementById('who');
-  who.innerHTML = S.me ? '<span class="pill hide-s">ID '+esc(S.me.id)+'</span><span class="pill">⭐ '+(S.status.points + (S.flow&&S.flow.points||0))+' pts</span>' : '';
+  who.innerHTML = S.me ? '<span class="pill hide-s">'+(S.me.teacher?esc(S.me.teacher)+' · P'+esc(S.me.period)+' · ':'')+'ID '+esc(S.me.id)+'</span><span class="pill">⭐ '+(S.status.points + (S.flow&&S.flow.points||0))+' pts</span>' : '';
   var v = VIEWS[S.screen] ? VIEWS[S.screen]() : '';
   var app = document.getElementById('app');
   app.innerHTML = v;
@@ -381,18 +381,47 @@ VIEWS.error = function(){
   return '<div class="hero"><h1>Hmm, the road is blocked</h1><p>'+esc(S.err)+'</p><p class="muted">Tell your teacher. They may need to run setup in the Google Sheet.</p><button class="btn" data-act="reload">Try again</button></div>';
 };
 
+function teacherList(){ return String(S.settings.Teachers||'').split(',').map(function(s){return s.trim();}).filter(Boolean); }
+function periodsFor(t){
+  var raw = (t && S.settings['Periods: '+t]) || S.settings.Periods || '1,2,3,4,5,6';
+  return String(raw).split(',').map(function(s){return s.trim();}).filter(Boolean);
+}
 VIEWS.login = function(){
-  var periods = String(S.settings.Periods||'1,2,3,4,5,6').split(',').map(function(s){return s.trim();}).filter(Boolean);
-  return '<div class="hero"><h1>Career Crossroads</h1><p>Every career is a road. Compare the roads. Pick the one that fits <b>your</b> life.</p><div class="road-art"></div></div>'+
-    '<div class="card" style="max-width:460px;margin:18px auto">'+
-    '<label class="lbl" for="sid">Your student ID number</label>'+
+  var teachers = teacherList();
+  if (teachers.length===1 && !S._tch) S._tch = teachers[0];
+  var periods = periodsFor(S._tch);
+  var html = '<div class="hero"><h1>Career Crossroads</h1><p>Every career is a road. Compare the roads. Pick the one that fits <b>your</b> life.</p><div class="road-art"></div></div>'+
+    '<div class="card" style="max-width:460px;margin:18px auto">';
+  if (teachers.length){
+    html += '<div class="lbl" id="tlbl">1. Who is your teacher?</div><div class="opts" role="group" aria-labelledby="tlbl">'+
+      teachers.map(function(t){ var on=S._tch===t; return '<button class="opt'+(on?' on':'')+'" data-act="pickTeacher" data-arg="'+esc(t)+'" aria-pressed="'+on+'">'+(on?'✅ ':'👤 ')+esc(t)+'</button>'; }).join('')+'</div>';
+    if (!S._tch) return html + (S.err?'<div class="err">'+esc(S.err)+'</div>':'') + '</div>';
+  }
+  return html +
+    '<label class="lbl" for="sid">'+(teachers.length?'2. ':'')+'Your student ID number</label>'+
     '<input class="txt" id="sid" inputmode="numeric" autocomplete="off" maxlength="15" value="'+esc(S._sid||'')+'" data-bind="_sid">'+
-    '<label class="lbl" for="per">Class period</label>'+
+    '<label class="lbl" for="per">'+(teachers.length?'3. ':'')+'Class period</label>'+
     '<select class="txt" id="per" data-bind="_per"><option value="">Choose…</option>'+periods.map(function(p){return '<option'+(S._per===p?' selected':'')+'>'+esc(p)+'</option>';}).join('')+'</select>'+
     (S.err?'<div class="err">'+esc(S.err)+'</div>':'')+
     '<div style="margin-top:16px"><button class="btn go wide" data-act="login">Let’s go 🚗</button></div></div>';
 };
 
+VIEWS.checkId = function(){
+  var t = 'We could not find I D '+S.me.id.split('').join(' ')+' on the class list. Check your number.';
+  return '<div class="hero pop"><h1>Check your ID 🔎</h1></div><div class="card" style="max-width:520px;margin:0 auto">'+
+    '<p style="font-size:20px">We can’t find <b>'+esc(S.me.id)+'</b> on '+(S.me.teacher?esc(S.me.teacher)+'’s':'the')+' class list.</p>'+
+    '<p>Look at your number again. If it’s right, keep going and tell your teacher.</p>'+sayBtn(t)+
+    '<div class="opts" style="margin-top:14px"><button class="btn go wide" data-act="fixId">Fix my ID</button>'+
+    '<button class="btn ghost wide" data-act="keepId">That’s my ID — keep going</button></div></div>';
+};
+VIEWS.checkTeacher = function(){
+  var rt = S.status.rosterTeacher;
+  return '<div class="hero pop"><h1>Which teacher? 👤</h1></div><div class="card" style="max-width:520px;margin:0 auto">'+
+    '<p style="font-size:20px">Your ID is on <b>'+esc(rt)+'</b>’s class list, but you picked <b>'+esc(S.me.teacher)+'</b>.</p>'+
+    sayBtn('Your I D is on '+rt+'’s class list, but you picked '+S.me.teacher+'.')+
+    '<div class="opts" style="margin-top:14px"><button class="btn go wide" data-act="switchTeacher">'+esc(rt)+' is my teacher</button>'+
+    '<button class="btn ghost wide" data-act="keepId">Keep '+esc(S.me.teacher)+'</button></div></div>';
+};
 VIEWS.hub = function(){
   var st = S.status, set = S.settings;
   var preOpen = set.PreCheckOpen!=='FALSE', gameOpen = set.GameOpen!=='FALSE', postOpen = set.PostCheckOpen==='TRUE';
@@ -709,17 +738,27 @@ var ACT = {
   gloss: function(k){ var g=GLOSSARY[k]; if(!g) return; S.modal='<h3>'+esc(g.t)+'</h3><p style="font-size:19px">'+esc(g.d)+'</p>'+sayBtn(g.t+'. '+g.d); renderLayer(); },
   closeModal: function(){ S.modal=null; renderLayer(); },
   reload: function(){ init(); },
+  pickTeacher: function(t){ if (S._tch!==t){ S._tch=t; S._per=''; } S.err=''; render(); var el=document.getElementById('sid'); if(el) el.focus(); },
   login: function(){
-    var id = String(S._sid||'').trim(), per = S._per;
+    var id = String(S._sid||'').trim(), per = S._per, tch = S._tch||'';
+    if (teacherList().length && !tch){ S.err='Tap your teacher’s name.'; return render(); }
     if (!/^[A-Za-z0-9-]{1,15}$/.test(id)){ S.err='Type your student ID (numbers or letters only).'; return render(); }
     if (!per){ S.err='Choose your class period.'; return render(); }
-    S.err=''; S.me={id:id, period:per};
+    S.err=''; S.me={id:id, period:per, teacher:tch};
     go('loading');
-    api('getStudentStatus', id).then(function(st){ S.status=st; go('hub'); })
-      .catch(function(){ S.status={preDone:0,postDone:0,rounds:0,points:0}; go('hub'); });
+    api('getStudentStatus', id, tch).then(function(st){
+      S.status=st;
+      if (st.rosterCount>0 && !st.onRoster) return go('checkId');
+      if (st.onRoster && st.rosterTeacher && tch && st.rosterTeacher!==tch) return go('checkTeacher');
+      if (st.onRoster && st.rosterPeriod && String(st.rosterPeriod)!==String(per)) S.me.period=String(st.rosterPeriod);
+      go('hub');
+    }).catch(function(){ S.status={preDone:0,postDone:0,rounds:0,points:0}; go('hub'); });
   },
+  fixId: function(){ S.me=null; go('login'); var el=document.getElementById('sid'); if(el){ el.focus(); el.select(); } },
+  keepId: function(){ go('hub'); },
+  switchTeacher: function(){ S.me.teacher=S.status.rosterTeacher; S._tch=S.me.teacher; if (S.status.rosterPeriod) S.me.period=String(S.status.rosterPeriod); go('hub'); },
   logout: function(){ S.me=null; S._sid=''; S.flow=null; go('login'); },
-  toHub: function(){ S.flow=null; go('loading'); api('getStudentStatus', S.me.id).then(function(st){S.status=st;go('hub');}).catch(function(){go('hub');}); },
+  toHub: function(){ S.flow=null; go('loading'); api('getStudentStatus', S.me.id, S.me.teacher).then(function(st){S.status=st;go('hub');}).catch(function(){go('hub');}); },
   startPre: function(){ startCheck('Pre'); },
   startPost: function(){ startCheck('Post'); },
   startGame: function(){ if (S.flow&&S.flow.kind==='game'){ S.status.points += S.flow.points; } startGame(); },
@@ -749,7 +788,7 @@ var ACT = {
   showStarters: function(){ S.flow.starters=true; render(); },
   checkSubmit: function(){
     var f=S.flow, right=0; for (var k in f.ans) right+=f.ans[k];
-    var rec = {studentId:S.me.id, period:S.me.period, check:f.type,
+    var rec = {studentId:S.me.id, teacher:S.me.teacher||'', period:S.me.period, check:f.type,
       cards:f.cards.map(function(id){return CARD_BY_ID[id].label;}).join(', '),
       careerA:f.a.name, careerB:f.b.name, q:f.ans, chartScore:right, choice:f.choice,
       explanation:f.text.trim(), usedStarters:f.starters, lookFors:lookFors(f.text).text,
@@ -790,7 +829,7 @@ var ACT = {
     if (f.tradeScore===1) f.tradeRight++;
     f.tradeDone=true;
     var spotLabel = f.spot ? f.spot.q.replace(/<[^>]+>/g,'') : '';
-    save('saveRound', {studentId:S.me.id, period:S.me.period, session:f.session, round:f.round+1,
+    save('saveRound', {studentId:S.me.id, teacher:S.me.teacher||'', period:S.me.period, session:f.session, round:f.round+1,
       careerA:p[0].name, careerB:p[1].name, spotQuestion:spotLabel, spotCorrect: f.spot?(f.spotPick===f.spot.ans?1:0):'',
       choice:chosen.name, tradeAnswer:f.trade.join(', '), tradeScore:f.tradeScore,
       cards:f.cards.map(function(id){return CARD_BY_ID[id].label;}).join(', '), explanation:'',
@@ -817,7 +856,7 @@ var ACT = {
     var lf = gameLookFors(f);
     var pts = 20 + (lf.tradeoff?5:0) + (lf.count>=4?5:0);
     f.points += pts;
-    save('saveRound', {studentId:S.me.id, period:S.me.period, session:f.session, round:4,
+    save('saveRound', {studentId:S.me.id, teacher:S.me.teacher||'', period:S.me.period, session:f.session, round:4,
       careerA:p[0].name, careerB:p[1].name, spotQuestion:'', spotCorrect:'', choice:chosen.name,
       tradeAnswer:'', tradeScore:'', cards:f.cards.map(function(id){return CARD_BY_ID[id].label;}).join(', '),
       explanation:text, points:pts+5, lookFors:lf.text});
